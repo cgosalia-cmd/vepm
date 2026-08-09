@@ -44,3 +44,7 @@ coverage.xml
 !.env.example
 *.pem
 *.key
+
+# Local Vault persistence (init keys + storage)
+docker/vault/data/
+docker/vault/keys/

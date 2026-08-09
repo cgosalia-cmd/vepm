@@ -1,0 +1,28 @@
+# Local HashiCorp Vault OSS with file storage (persists across restarts).
+# Not for production. Data/keys live under docker/vault/{data,keys}/ (gitignored).
+
+services:
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: vepm-vault
+    ports:
+      - "8200:8200"
+    environment:
+      VAULT_ADDR: "http://127.0.0.1:8200"
+      # Config/policies are bind-mounted read-only; skip image chown on those paths.
+      SKIP_CHOWN: "true"
+    volumes:
+      - ./vault/config:/vault/config:ro
+      - ./vault/policies:/vault/policies:ro
+      - ./vault/scripts/entrypoint.sh:/usr/local/bin/vepm-vault-entrypoint.sh:ro
+      - ./vault/data:/vault/file
+      - ./vault/keys:/vault/keys
+    entrypoint: ["/bin/sh", "/usr/local/bin/vepm-vault-entrypoint.sh"]
+    cap_add:
+      - IPC_LOCK
+    networks:
+      - vepm-net
+
+networks:
+  vepm-net:
+    name: vepm-net
