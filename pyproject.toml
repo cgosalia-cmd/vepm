@@ -5,18 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vepm"
 version = "0.1.0"
-description = "HashiCorp Vault Enterprise Posture Management"
+description = "CLI tool that analyzes HashiCorp Vault access policies for security risks"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MPL-2.0" }
 authors = [{ name = "VEPM Contributors" }]
-keywords = ["vault", "hashicorp", "security", "posture", "graph"]
+keywords = ["vault", "hashicorp", "security", "policies", "posture", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Environment :: Console",
     "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
     "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Security",
@@ -40,8 +41,8 @@ dev = [
 vepm = "vepm.cli.main:cli"
 
 [project.urls]
-Homepage = "https://github.com/hashicorp/vepm"
-Repository = "https://github.com/hashicorp/vepm"
+Homepage = "https://github.com/cgosalia-cmd/vepm"
+Repository = "https://github.com/cgosalia-cmd/vepm"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -53,7 +54,7 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

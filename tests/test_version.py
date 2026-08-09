@@ -1,9 +1,9 @@
 """Package smoke tests."""
 
-from vepm import __version__
+from importlib.metadata import version
 
 
 def test_version_is_semver_like() -> None:
-    parts = __version__.split(".")
+    parts = version("vepm").split(".")
     assert len(parts) == 3
     assert all(part.isdigit() for part in parts)

@@ -1,15 +1,17 @@
 # vepm
 
-HashiCorp Vault Enterprise Posture Management.
+CLI tool that analyzes HashiCorp Vault access policies for security risks.
+
+Requires **Python 3.11+**.
 
 ## Layout
 
 ```text
 vepm/
-  extraction/   # Vault API collection (policies, auth, mounts)
+  extraction/   # Collect Vault policies and related config
   graph/        # Posture entity/relationship model
   query/        # Graph lookups and reachability
-  risk/         # Heuristic risk findings
+  risk/         # Security risk findings
   cli/          # Command-line entrypoint
 tests/
 ```
@@ -17,7 +19,7 @@ tests/
 ## Setup
 
 ```bash
-python -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 ```

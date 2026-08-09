@@ -4,26 +4,33 @@ from __future__ import annotations
 
 import json
 import sys
+from importlib.metadata import PackageNotFoundError, version
 
 import click
 
-from vepm import __version__
 from vepm.extraction.client import VaultClient
 from vepm.extraction.collector import collect_posture
 from vepm.graph.builder import build_graph
 from vepm.risk.scorer import score_graph
 
 
+def _package_version() -> str:
+    try:
+        return version("vepm")
+    except PackageNotFoundError:
+        return "0.1.0"
+
+
 @click.group()
-@click.version_option(__version__, prog_name="vepm")
+@click.version_option(_package_version(), prog_name="vepm")
 def cli() -> None:
-    """HashiCorp Vault Enterprise Posture Management."""
+    """Analyze HashiCorp Vault access policies for security risks."""
 
 
 @cli.command("version")
 def version_cmd() -> None:
     """Print the package version."""
-    click.echo(__version__)
+    click.echo(_package_version())
 
 
 @cli.command("analyze")
