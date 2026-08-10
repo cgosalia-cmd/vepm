@@ -7,6 +7,7 @@ and identity entities/groups).
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -257,3 +258,23 @@ class SecretPath(BaseModel):
         if self.engine_type is SecretEngineType.KV and self.version == 2:
             return f"{mount}/data/{secret}"
         return f"{mount}/{secret}"
+
+
+class PostureSnapshot(BaseModel):
+    """Point-in-time Vault posture captured for analysis and local diffing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    namespace: str | None = None
+    collected_at: datetime
+    policies: list[Policy] = Field(default_factory=list)
+    auth_methods: list[AuthMethod] = Field(default_factory=list)
+    identities: list[Identity] = Field(default_factory=list)
+    secret_paths: list[SecretPath] = Field(default_factory=list)
+    database_roles: list[DatabaseRole] = Field(default_factory=list)
+    truncated: bool = Field(
+        False,
+        description="True when a crawl hit a safety cap (depth/paths) and may be incomplete.",
+    )
+    warnings: list[str] = Field(default_factory=list)
