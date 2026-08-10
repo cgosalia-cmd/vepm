@@ -2,8 +2,12 @@
 """Seed a local Vault with realistic posture data for VEPM development.
 
 Creates auth methods, ACL policies (wide and tight), KV-v2 mounts, sample
-secrets, and identity entities/groups — including an intentionally
-over-permissioned identity.
+static secrets, a database secrets engine with dynamic credential roles, and
+identity entities/groups — including an intentionally over-permissioned identity.
+
+The database engine is configured with verify_connection=False so seeding works
+without a live Postgres; roles and path patterns are still present for posture
+modeling (credential minting will not succeed until a real DB is attached).
 
 Usage:
   export VAULT_ADDR=http://127.0.0.1:8200
@@ -174,10 +178,47 @@ path "secret/staging/data/database/*" {
   capabilities = ["read"]
 }
 """,
+    # --- dynamic database credential paths ---
+    "db-readonly-creds": """\
+path "database/creds/readonly" {
+  capabilities = ["read"]
+}
+path "database/roles/readonly" {
+  capabilities = ["read"]
+}
+""",
+    "db-readwrite-creds": """\
+path "database/creds/readwrite" {
+  capabilities = ["read"]
+}
+path "database/roles/readwrite" {
+  capabilities = ["read"]
+}
+""",
+    "db-payments-creds": """\
+path "database/creds/payments-ro" {
+  capabilities = ["read"]
+}
+path "database/roles/payments-ro" {
+  capabilities = ["read"]
+}
+""",
+    "db-creds-wildcard": """\
+# Intentionally broad dynamic-cred access for risk findings.
+path "database/creds/*" {
+  capabilities = ["read", "list"]
+}
+path "database/roles/*" {
+  capabilities = ["read", "list"]
+}
+""",
     "breakglass-ops": """\
 # Intentionally broad "emergency" policy used by the over-permissioned identity.
 path "secret/*" {
   capabilities = ["create", "read", "update", "delete", "list"]
+}
+path "database/creds/*" {
+  capabilities = ["read", "list"]
 }
 path "sys/policies/*" {
   capabilities = ["read", "list"]
@@ -219,6 +260,43 @@ SAMPLE_SECRETS: dict[str, dict[str, dict[str, str]]] = {
     "secret/shared": {
         "certs/ca": {"pem": "-----BEGIN CERTIFICATE-----\nSHARED-CA\n-----END CERTIFICATE-----"},
         "ci/shared": {"note": "shared ci material"},
+    },
+}
+
+# Database secrets engine (dynamic creds). Connection is not verified at seed time.
+DB_MOUNT = "database"
+DB_CONNECTION_NAME = "postgres"
+DB_CONNECTION_URL = (
+    "postgresql://{{username}}:{{password}}@127.0.0.1:5432/vepm?sslmode=disable"
+)
+DB_ROLES: dict[str, dict[str, Any]] = {
+    "readonly": {
+        "default_ttl": "1h",
+        "max_ttl": "24h",
+        "creation_statements": [
+            "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' "
+            "VALID UNTIL '{{expiration}}';",
+            "GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";",
+        ],
+    },
+    "readwrite": {
+        "default_ttl": "30m",
+        "max_ttl": "8h",
+        "creation_statements": [
+            "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' "
+            "VALID UNTIL '{{expiration}}';",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public "
+            "TO \"{{name}}\";",
+        ],
+    },
+    "payments-ro": {
+        "default_ttl": "15m",
+        "max_ttl": "1h",
+        "creation_statements": [
+            "CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' "
+            "VALID UNTIL '{{expiration}}';",
+            "GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{{name}}\";",
+        ],
     },
 }
 
@@ -294,6 +372,47 @@ def seed_kv_mounts(client: hvac.Client) -> None:
             _log(f"  secret: {mount}/data/{secret_path}")
 
 
+def ensure_database_mount(client: hvac.Client, path: str = DB_MOUNT) -> None:
+    mounts = client.sys.list_mounted_secrets_engines().get("data", {})
+    mount = path if path.endswith("/") else f"{path}/"
+    if mount in mounts:
+        _log(f"  database already mounted: {mount}")
+        return
+    client.sys.enable_secrets_engine(backend_type="database", path=path)
+    _log(f"  mounted database: {mount}")
+
+
+def seed_database_engine(client: hvac.Client) -> list[str]:
+    """Mount database engine and create roles without requiring a live DB."""
+    _log("Configuring database secrets engine (verify_connection=False)...")
+    ensure_database_mount(client, DB_MOUNT)
+
+    role_names = list(DB_ROLES)
+    client.secrets.database.configure(
+        name=DB_CONNECTION_NAME,
+        plugin_name="postgresql-database-plugin",
+        connection_url=DB_CONNECTION_URL,
+        allowed_roles=role_names,
+        username="vault",
+        password="vault-password",
+        verify_connection=False,
+        mount_point=DB_MOUNT,
+    )
+    _log(f"  connection: {DB_CONNECTION_NAME} (verification skipped)")
+
+    for role_name, spec in DB_ROLES.items():
+        client.secrets.database.create_role(
+            name=role_name,
+            db_name=DB_CONNECTION_NAME,
+            creation_statements=spec["creation_statements"],
+            default_ttl=spec["default_ttl"],
+            max_ttl=spec["max_ttl"],
+            mount_point=DB_MOUNT,
+        )
+        _log(f"  db role: {role_name} -> {DB_MOUNT}/creds/{role_name}")
+    return role_names
+
+
 def seed_userpass(client: hvac.Client) -> None:
     _log("Configuring userpass auth...")
     ensure_auth_method(client, "userpass", "userpass")
@@ -305,7 +424,7 @@ def seed_userpass(client: hvac.Client) -> None:
         },
         "bob": {
             "password": "bob-password",
-            "policies": ["prod-payments-read", "staging-read"],
+            "policies": ["prod-payments-read", "staging-read", "db-payments-creds"],
         },
         "carol": {
             "password": "carol-password",
@@ -344,14 +463,14 @@ def seed_approle(client: hvac.Client) -> dict[str, dict[str, str]]:
             "secret_id_ttl": "24h",
         },
         "payments-service": {
-            "token_policies": ["prod-payments-read", "db-creds-read"],
+            "token_policies": ["prod-payments-read", "db-creds-read", "db-payments-creds"],
             "token_ttl": "30m",
             "token_max_ttl": "2h",
             "secret_id_ttl": "12h",
         },
         # Over-broad machine role for risk findings.
         "legacy-monolith": {
-            "token_policies": ["secrets-wildcard", "kv-root-write"],
+            "token_policies": ["secrets-wildcard", "kv-root-write", "db-creds-wildcard"],
             "token_ttl": "8h",
             "token_max_ttl": "24h",
             "secret_id_ttl": "168h",
@@ -533,7 +652,7 @@ def seed_identities(client: hvac.Client) -> None:
             "alias": "alice",
         },
         "bob": {
-            "policies": ["prod-payments-read", "staging-read"],
+            "policies": ["prod-payments-read", "staging-read", "db-payments-creds"],
             "metadata": {"team": "payments", "role": "engineer"},
             "alias": "bob",
         },
@@ -584,13 +703,18 @@ def seed_identities(client: hvac.Client) -> None:
             "metadata": {"kind": "team"},
         },
         "payments-team": {
-            "policies": ["prod-payments-read", "db-creds-read"],
+            "policies": ["prod-payments-read", "db-creds-read", "db-payments-creds"],
             "members": ["bob"],
             "metadata": {"kind": "team"},
         },
         "platform-admins": {
             # Group also over-scoped for analysis scenarios.
-            "policies": ["admin-superuser", "sys-admin", "secrets-wildcard"],
+            "policies": [
+                "admin-superuser",
+                "sys-admin",
+                "secrets-wildcard",
+                "db-creds-wildcard",
+            ],
             "members": ["breakglass-admin"],
             "metadata": {"kind": "admin", "risk": "over-permissioned"},
         },
@@ -614,6 +738,7 @@ def seed_identities(client: hvac.Client) -> None:
 def summarize(
     client: hvac.Client,
     approle_creds: dict[str, dict[str, str]],
+    db_roles: list[str],
     *,
     show_creds: bool,
 ) -> None:
@@ -622,7 +747,7 @@ def summarize(
     mounts = sorted(
         m
         for m in client.sys.list_mounted_secrets_engines().get("data", {})
-        if m.startswith("secret")
+        if m.startswith("secret") or m.startswith("database")
     )
     try:
         entities = client.secrets.identity.list_entities_by_name()["data"]["keys"]
@@ -634,7 +759,10 @@ def summarize(
     _log("Seed complete.")
     _log(f"  policies ({len(seeded)} seeded): {', '.join(seeded)}")
     _log(f"  auth mounts: {', '.join(auths)}")
-    _log(f"  kv mounts: {', '.join(mounts)}")
+    _log(f"  secret mounts: {', '.join(mounts)}")
+    if db_roles:
+        paths = ", ".join(f"{DB_MOUNT}/creds/{r}" for r in db_roles)
+        _log(f"  database roles: {', '.join(db_roles)} ({paths})")
     _log(f"  entities: {', '.join(entities)}")
     if show_creds and approle_creds:
         _log("  AppRole credentials (local only):")
@@ -671,12 +799,13 @@ def main(argv: list[str] | None = None) -> int:
 
     write_policies(client)
     seed_kv_mounts(client)
+    db_roles = seed_database_engine(client)
     seed_userpass(client)
     approle_creds = seed_approle(client)
     seed_token_roles(client)
     seed_cert_auth(client)
     seed_identities(client)
-    summarize(client, approle_creds, show_creds=args.show_creds)
+    summarize(client, approle_creds, db_roles, show_creds=args.show_creds)
     return 0
 
 
