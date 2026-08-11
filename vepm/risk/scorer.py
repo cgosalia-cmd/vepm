@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vepm.graph.model import Graph
+import networkx as nx
+
 from vepm.query.engine import QueryEngine
 
 
@@ -19,7 +20,7 @@ class RiskFinding:
     node_ids: tuple[str, ...] = ()
 
 
-def score_graph(graph: Graph) -> list[RiskFinding]:
+def score_graph(graph: nx.DiGraph) -> list[RiskFinding]:
     """Evaluate baseline risk checks against ``graph``.
 
     Current checks are intentionally minimal scaffolding:
@@ -41,7 +42,7 @@ def score_graph(graph: Graph) -> list[RiskFinding]:
         )
 
     for policy in policies:
-        name = policy.id.removeprefix("policy:")
+        name = policy.name
         if name == "root":
             findings.append(
                 RiskFinding(
