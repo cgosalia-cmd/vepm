@@ -99,3 +99,49 @@ def add_edge(
         return
 
     existing.update(attributes)
+
+
+# Allowed (source_kind, target_kind) pairs for each edge type.
+EDGE_DIRECTION_CONTRACT: dict[EdgeKind, frozenset[tuple[str, str]]] = {
+    EdgeKind.MEMBER_OF: frozenset({(NodeKind.ENTITY, NodeKind.GROUP)}),
+    EdgeKind.HAS_POLICY: frozenset(
+        {
+            (NodeKind.ENTITY, NodeKind.POLICY),
+            (NodeKind.GROUP, NodeKind.POLICY),
+        }
+    ),
+    EdgeKind.GRANTS_ACCESS_TO: frozenset({(NodeKind.POLICY, NodeKind.SECRET)}),
+}
+
+
+def validate_edge_directions(graph: nx.DiGraph) -> list[str]:
+    """Return human-readable violations of edge-direction contracts.
+
+    Expected directions (label reads naturally left → right):
+      - ``member_of``: entity → group
+      - ``has_policy``: entity|group → policy
+      - ``grants_access_to``: policy → secret
+    """
+    violations: list[str] = []
+    for source, target, data in graph.edges(data=True):
+        kind_raw = data.get("kind")
+        if kind_raw is None:
+            violations.append(f"{source} → {target}: missing edge kind")
+            continue
+        try:
+            kind = EdgeKind(str(kind_raw))
+        except ValueError:
+            violations.append(f"{source} → {target}: unknown edge kind {kind_raw!r}")
+            continue
+
+        source_kind = graph.nodes[source].get("kind")
+        target_kind = graph.nodes[target].get("kind")
+        allowed = EDGE_DIRECTION_CONTRACT[kind]
+        pair = (str(source_kind), str(target_kind))
+        if pair not in {(str(a), str(b)) for a, b in allowed}:
+            violations.append(
+                f"{kind}: {source} ({source_kind}) → {target} ({target_kind}); "
+                f"expected source→target kinds in "
+                f"{sorted((str(a), str(b)) for a, b in allowed)}"
+            )
+    return violations

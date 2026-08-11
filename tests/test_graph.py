@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from vepm.graph.builder import build_graph, vault_path_matches
-from vepm.graph.model import EdgeKind, NodeKind
+from vepm.graph.model import EdgeKind, NodeKind, validate_edge_directions
 from vepm.models import (
     AuthMethod,
     AuthMethodType,
@@ -164,3 +164,51 @@ def test_legacy_dict_posture_still_builds() -> None:
     graph = build_graph(posture)
     assert "policy:app-read" in graph
     assert graph.nodes["policy:app-read"]["kind"] == "policy"
+
+
+def test_edge_directions_match_contract() -> None:
+    graph = build_graph(_sample_snapshot())
+    violations = validate_edge_directions(graph)
+    assert violations == [], violations
+
+    # Explicit inverted edges must be rejected by the contract checker.
+    inverted = graph.copy()
+    inverted.add_edge(
+        "group:developers",
+        "entity:alice",
+        kind=EdgeKind.MEMBER_OF,
+    )
+    inverted.add_edge(
+        "policy:dev-write",
+        "entity:alice",
+        kind=EdgeKind.HAS_POLICY,
+    )
+    inverted.add_edge(
+        "secret:secret/dev/data/database/postgres",
+        "policy:dev-write",
+        kind=EdgeKind.GRANTS_ACCESS_TO,
+    )
+    bad = validate_edge_directions(inverted)
+    assert any("member_of" in v and "group:developers" in v for v in bad)
+    assert any("has_policy" in v and "policy:dev-write" in v for v in bad)
+    assert any("grants_access_to" in v and "secret:" in v for v in bad)
+
+
+def test_edge_directions_cover_every_edge_kind() -> None:
+    graph = build_graph(_sample_snapshot())
+    kinds = {data["kind"] for _, _, data in graph.edges(data=True)}
+    assert kinds == {
+        EdgeKind.MEMBER_OF,
+        EdgeKind.HAS_POLICY,
+        EdgeKind.GRANTS_ACCESS_TO,
+    }
+    for source, target, data in graph.edges(data=True):
+        sk = graph.nodes[source]["kind"]
+        tk = graph.nodes[target]["kind"]
+        if data["kind"] == EdgeKind.MEMBER_OF:
+            assert (sk, tk) == (NodeKind.ENTITY, NodeKind.GROUP)
+        elif data["kind"] == EdgeKind.HAS_POLICY:
+            assert sk in {NodeKind.ENTITY, NodeKind.GROUP}
+            assert tk == NodeKind.POLICY
+        elif data["kind"] == EdgeKind.GRANTS_ACCESS_TO:
+            assert (sk, tk) == (NodeKind.POLICY, NodeKind.SECRET)
